@@ -52,6 +52,20 @@ function SpeakerIcon() {
   );
 }
 
+function DonateFooter() {
+  return (
+    <footer className="donate-footer">
+      <p>
+        Web vẫn đang trong quá trình phát triển và hoàn toàn miễn phí. Nếu bạn muốn ủng hộ,
+        hãy tặng cho chủ website 1 ly cà phê nhé.
+      </p>
+      <img className="donate-qr" src="/donate-qr.png" alt="Mã QR ủng hộ - VPBank, VUONG ANH VU, 0905350006" />
+      <p>Chúc bạn học vui vẻ và hiệu quả!</p>
+      <p>Mọi góp ý xin gửi về Zalo số 0905350006.</p>
+    </footer>
+  );
+}
+
 export default function App() {
   const [topics, setTopics] = useState([]);
   const [selectedTopic, setSelectedTopic] = useState(null);
@@ -315,6 +329,8 @@ export default function App() {
         )}
 
         {topics.length === 0 && !error && <p>Loading topics...</p>}
+
+        <DonateFooter />
       </div>
     );
   }
@@ -431,6 +447,8 @@ export default function App() {
           </div>
         </section>
       )}
+
+      <DonateFooter />
     </div>
   );
 }

@@ -229,6 +229,30 @@ body {
   font-style: italic;
 }
 
+.donate-footer {
+  margin-top: 48px;
+  padding-top: 24px;
+  border-top: 1px solid #e2e2df;
+  text-align: center;
+  color: #555;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.donate-footer p {
+  margin: 4px auto;
+  max-width: 520px;
+}
+
+.donate-qr {
+  display: block;
+  width: 220px;
+  max-width: 100%;
+  margin: 16px auto;
+  border: 1px solid #e2e2df;
+  border-radius: 8px;
+}
+
 .button-row {
   display: flex;
   gap: 12px;
