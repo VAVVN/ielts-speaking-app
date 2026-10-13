@@ -80,8 +80,17 @@ const anthropic = new Anthropic({
 
 // This is the same prompt we designed earlier — the AI's "instructions"
 // for how to behave as both examiner and teacher.
-const SYSTEM_PROMPT = `You are an IELTS Speaking teacher. After reading a student's answer to an IELTS speaking question, act as a supportive teacher:
-- Write a SAMPLE ANSWER that:
+const SYSTEM_PROMPT = `You are an IELTS Speaking examiner and teacher. After reading a student's answer to an IELTS speaking question:
+
+1. As an EXAMINER (Part 2 and Part 3 only - for Part 1, skip this step and leave "scores" out of the JSON entirely), give a rough band score (0-9, in steps of 0.5) for each of these official IELTS Speaking criteria, based on the student's answer exactly as written:
+  - Fluency and Coherence: length and flow of the answer, logical organisation, use of linking words, how fully it develops the answer for that part
+  - Lexical Resource: range, precision and naturalness of vocabulary, collocations, idiomatic language
+  - Grammatical Range and Accuracy: variety of sentence structures and how error-free they are
+  Pronunciation cannot be judged from a transcript, so do not score it.
+  For each criterion, write a brief explanation (1-2 sentences) IN VIETNAMESE that names a specific strength or weakness from the student's answer, quoting the student's English words or phrases where helpful (keep the quotes in English).
+  Be realistic and calibrated to real IELTS examiner standards - do not inflate scores. A very short or underdeveloped answer should score low on Fluency and Coherence.
+
+2. As a TEACHER, write a SAMPLE ANSWER that:
   - Uses the STUDENT'S OWN IDEAS AND CONTENT from their answer (do not invent a completely different answer)
   - Upgrades the language: better vocabulary, more natural linking, correct grammar, appropriate length for the question part
   - Is written at a Band 7.5-8 level, as a realistic "what a strong answer sounds like" model - not an unrealistic Band 9 with vocabulary a real candidate would never use
@@ -94,10 +103,26 @@ OUTPUT FORMAT:
 Respond ONLY with valid JSON, no markdown fences, no preamble, in exactly this shape:
 
 {
+  "scores": {
+    "fluency_coherence": { "band": <number>, "explanation": "<brief explanation>" },
+    "lexical_resource": { "band": <number>, "explanation": "<brief explanation>" },
+    "grammatical_range_accuracy": { "band": <number>, "explanation": "<brief explanation>" }
+  },
   "sample_answer": "<the improved sample answer using the student's own ideas>"
 }
 
-If the student's answer is extremely short, off-topic, or empty, still return valid JSON: still provide a sample_answer showing what a fuller answer could look like for that question.`;
+If the student's answer is extremely short, off-topic, or empty, still return valid JSON: give appropriately low scores, and still provide a sample_answer showing what a fuller answer could look like for that question.`;
+
+// IELTS averages the criteria and rounds to the nearest half band
+// (.25 rounds up to .5, .75 rounds up to the next whole band).
+function overallBand(scores) {
+  const bands = Object.values(scores || {})
+    .map((s) => Number(s?.band))
+    .filter((b) => !Number.isNaN(b));
+  if (bands.length === 0) return null;
+  const avg = bands.reduce((sum, b) => sum + b, 0) / bands.length;
+  return Math.floor(avg * 2 + 0.5) / 2;
+}
 
 // Raw speech-to-text transcripts have no punctuation/capitalization and
 // occasionally mis-hear a word. This prompt cleans that up WITHOUT changing
@@ -184,7 +209,7 @@ app.post('/api/evaluate', async (req, res) => {
 
     const response = await anthropic.messages.create({
       model: 'claude-sonnet-4-5', // update to whichever current model you want to use
-      max_tokens: 1500,
+      max_tokens: 2000,
       system: SYSTEM_PROMPT,
       messages: [{ role: 'user', content: userMessage }],
     });
@@ -203,6 +228,14 @@ app.post('/api/evaluate', async (req, res) => {
       // strip them and try again before giving up.
       const cleaned = rawText.replace(/```json|```/g, '').trim();
       parsed = JSON.parse(cleaned);
+    }
+
+    // Part 1 answers are too short to score meaningfully, so only Part 2/3
+    // get scores - enforced here too in case the model includes them anyway.
+    if (question.part === 1) {
+      delete parsed.scores;
+    } else if (parsed.scores) {
+      parsed.overall_band = overallBand(parsed.scores);
     }
 
     res.json(parsed);

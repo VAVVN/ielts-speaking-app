@@ -15,6 +15,14 @@ import { useState, useEffect, useRef } from 'react';
 // Firefox don't support it at all, so we detect and fall back to typing.
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
+// The IELTS criteria the backend scores (Pronunciation is left out - it
+// can't be judged from a text transcript). Keys match /api/evaluate's JSON.
+const SCORE_CRITERIA = [
+  { key: 'fluency_coherence', label: 'Fluency & Coherence' },
+  { key: 'lexical_resource', label: 'Lexical Resource' },
+  { key: 'grammatical_range_accuracy', label: 'Grammatical Range & Accuracy' },
+];
+
 function MicIcon() {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -365,6 +373,35 @@ export default function App() {
 
       {result && (
         <section className="result-section">
+          {result.scores && (
+            <div className="score-card">
+              <h3>
+                Điểm ước tính
+                {result.overall_band != null && (
+                  <span className="overall-band">{result.overall_band.toFixed(1)}</span>
+                )}
+              </h3>
+              <ul className="score-list">
+                {SCORE_CRITERIA.map(({ key, label }) => {
+                  const score = result.scores[key];
+                  if (!score) return null;
+                  return (
+                    <li key={key}>
+                      <div className="score-row">
+                        <span className="score-label">{label}</span>
+                        <span className="score-band">{Number(score.band).toFixed(1)}</span>
+                      </div>
+                      <p className="score-explanation">{score.explanation}</p>
+                    </li>
+                  );
+                })}
+              </ul>
+              <p className="pronunciation-note">
+                Điểm chỉ mang tính tham khảo, dựa trên nội dung câu trả lời. Phát âm (Pronunciation) không được chấm vì chỉ có bản ghi chữ.
+              </p>
+            </div>
+          )}
+
           <div className="answer-comparison">
             <div className="answer-card">
               <h3>Bạn trả lời</h3>

@@ -191,6 +191,38 @@ body {
   padding: 4px 0;
 }
 
+.score-card h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 0;
+}
+
+.overall-band {
+  background: #2e7d32;
+  color: white;
+  border-radius: 6px;
+  padding: 2px 10px;
+  font-size: 18px;
+}
+
+.score-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-weight: 600;
+}
+
+.score-band {
+  color: #2e7d32;
+}
+
+.score-explanation {
+  margin: 4px 0 8px;
+  color: #444;
+  font-size: 14px;
+}
+
 .pronunciation-note {
   color: #666;
   font-size: 14px;
