@@ -59,10 +59,9 @@ function DonateFooter() {
         Web vẫn đang trong quá trình phát triển và hoàn toàn miễn phí. Nếu bạn muốn ủng hộ,
         hãy tặng cho chủ website 1 ly cà phê nhé.
       </p>
-      <img className="donate-qr" src="/donate-qr.png" alt="Mã QR chuyển khoản ủng hộ" />
+      <img className="donate-qr" src="/donate-qr.png" alt="Mã QR ủng hộ - VPBank, VUONG ANH VU, 0905350006" />
       <p>Chúc bạn học vui vẻ và hiệu quả!</p>
-      <p>Mọi góp ý xin gửi về Zalo:</p>
-      <img className="donate-qr zalo-qr" src="/zalo-qr.png" alt="Mã QR Zalo để gửi góp ý" />
+      <p>Mọi góp ý xin gửi về Zalo số 0905350006.</p>
     </footer>
   );
 }
