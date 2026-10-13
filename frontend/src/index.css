@@ -253,6 +253,10 @@ body {
   border-radius: 8px;
 }
 
+.zalo-qr {
+  width: 160px;
+}
+
 .button-row {
   display: flex;
   gap: 12px;
