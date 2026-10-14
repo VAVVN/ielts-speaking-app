@@ -198,6 +198,37 @@ body {
   margin-top: 0;
 }
 
+.score-prompt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.score-prompt .score-button {
+  margin-top: 0;
+}
+
+.score-prompt .score-loading {
+  margin: 0;
+}
+
+.score-loading {
+  margin: 8px 0 0;
+  color: #666;
+  font-size: 14px;
+}
+
+.score-pending .score-loading {
+  animation: score-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes score-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
 .overall-band {
   background: #2e7d32;
   color: white;

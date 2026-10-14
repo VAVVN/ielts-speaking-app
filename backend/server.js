@@ -78,19 +78,9 @@ const anthropic = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY,
 });
 
-// This is the same prompt we designed earlier — the AI's "instructions"
-// for how to behave as both examiner and teacher.
-const SYSTEM_PROMPT = `You are an IELTS Speaking examiner and teacher. After reading a student's answer to an IELTS speaking question:
-
-1. As an EXAMINER (Part 2 and Part 3 only - for Part 1, skip this step and leave "scores" out of the JSON entirely), give a rough band score (0-9, in steps of 0.5) for each of these official IELTS Speaking criteria, based on the student's answer exactly as written:
-  - Fluency and Coherence: length and flow of the answer, logical organisation, use of linking words, how fully it develops the answer for that part
-  - Lexical Resource: range, precision and naturalness of vocabulary, collocations, idiomatic language
-  - Grammatical Range and Accuracy: variety of sentence structures and how error-free they are
-  Pronunciation cannot be judged from a transcript, so do not score it.
-  For each criterion, write a brief explanation (1-2 sentences) IN VIETNAMESE that names a specific strength or weakness from the student's answer, quoting the student's English words or phrases where helpful (keep the quotes in English).
-  Be realistic and calibrated to real IELTS examiner standards - do not inflate scores. A very short or underdeveloped answer should score low on Fluency and Coherence.
-
-2. As a TEACHER, write a SAMPLE ANSWER that:
+// Sample answer and scoring are separate requests so the (faster) sample
+// answer can be shown first while scoring is still running.
+const SAMPLE_SYSTEM_PROMPT = `You are an IELTS Speaking teacher. After reading a student's answer to an IELTS speaking question, write a SAMPLE ANSWER that:
   - Uses the STUDENT'S OWN IDEAS AND CONTENT from their answer (do not invent a completely different answer)
   - Upgrades the language: better vocabulary, more natural linking, correct grammar, appropriate length for the question part
   - Is written at a Band 7.5-8 level, as a realistic "what a strong answer sounds like" model - not an unrealistic Band 9 with vocabulary a real candidate would never use
@@ -103,15 +93,33 @@ OUTPUT FORMAT:
 Respond ONLY with valid JSON, no markdown fences, no preamble, in exactly this shape:
 
 {
+  "sample_answer": "<the improved sample answer using the student's own ideas>"
+}
+
+If the student's answer is extremely short, off-topic, or empty, still return valid JSON: still provide a sample_answer showing what a fuller answer could look like for that question.`;
+
+// Only used for Part 2 and Part 3 - Part 1 answers are too short to score
+// meaningfully.
+const SCORE_SYSTEM_PROMPT = `You are an IELTS Speaking examiner. After reading a student's answer to an IELTS speaking question, give a rough band score (0-9, in steps of 0.5) for each of these official IELTS Speaking criteria, based on the student's answer exactly as written:
+  - Fluency and Coherence: length and flow of the answer, logical organisation, use of linking words, how fully it develops the answer for that part
+  - Lexical Resource: range, precision and naturalness of vocabulary, collocations, idiomatic language
+  - Grammatical Range and Accuracy: variety of sentence structures and how error-free they are
+Pronunciation cannot be judged from a transcript, so do not score it.
+For each criterion, write a brief explanation (1-2 sentences) IN VIETNAMESE that names a specific strength or weakness from the student's answer, quoting the student's English words or phrases where helpful (keep the quotes in English).
+Be realistic and calibrated to real IELTS examiner standards - do not inflate scores. A very short or underdeveloped answer should score low on Fluency and Coherence.
+
+OUTPUT FORMAT:
+Respond ONLY with valid JSON, no markdown fences, no preamble, in exactly this shape:
+
+{
   "scores": {
     "fluency_coherence": { "band": <number>, "explanation": "<brief explanation>" },
     "lexical_resource": { "band": <number>, "explanation": "<brief explanation>" },
     "grammatical_range_accuracy": { "band": <number>, "explanation": "<brief explanation>" }
-  },
-  "sample_answer": "<the improved sample answer using the student's own ideas>"
+  }
 }
 
-If the student's answer is extremely short, off-topic, or empty, still return valid JSON: give appropriately low scores, and still provide a sample_answer showing what a fuller answer could look like for that question.`;
+If the student's answer is extremely short, off-topic, or empty, still return valid JSON with appropriately low scores.`;
 
 // IELTS averages the criteria and rounds to the nearest half band
 // (.25 rounds up to .5, .75 rounds up to the next whole band).
@@ -184,64 +192,103 @@ app.get('/api/topics', (req, res) => {
   res.json(buildTopics());
 });
 
-// POST /api/evaluate
+function buildAnswerMessage(question, answerText, previousAttempt) {
+  let userMessage = `Part: ${question.part}\nQuestion: "${question.prompt}"\n\nStudent's answer (transcribed):\n"${answerText}"`;
+
+  if (previousAttempt) {
+    userMessage += `\n\nPrevious attempt at this same question:\n"${previousAttempt}"`;
+  } else {
+    userMessage += `\n\nPrevious attempts this session: none`;
+  }
+  return userMessage;
+}
+
+// Sends the prompt to Claude and parses its reply, which should be pure
+// JSON per the prompt instructions.
+async function askClaudeForJson(system, userMessage, maxTokens) {
+  const response = await anthropic.messages.create({
+    model: 'claude-sonnet-4-5', // update to whichever current model you want to use
+    max_tokens: maxTokens,
+    system,
+    messages: [{ role: 'user', content: userMessage }],
+  });
+
+  const rawText = response.content
+    .filter((block) => block.type === 'text')
+    .map((block) => block.text)
+    .join('');
+
+  try {
+    return JSON.parse(rawText);
+  } catch (parseErr) {
+    // If the model ever wraps the JSON in markdown fences despite instructions,
+    // strip them and try again before giving up.
+    const cleaned = rawText.replace(/```json|```/g, '').trim();
+    return JSON.parse(cleaned);
+  }
+}
+
+// Validates the shared { questionId, answerText } body; sends the error
+// response and returns null if it's invalid.
+function findAnsweredQuestion(req, res) {
+  const { questionId, answerText } = req.body;
+
+  if (!answerText || !answerText.trim()) {
+    res.status(400).json({ error: 'answerText is required' });
+    return null;
+  }
+
+  const question = questions.find((q) => q.id === questionId);
+  if (!question) {
+    res.status(404).json({ error: 'Question not found' });
+    return null;
+  }
+  return question;
+}
+
+// POST /api/evaluate -> { sample_answer }
 // body: { questionId: string, answerText: string, previousAttempt?: string }
 app.post('/api/evaluate', async (req, res) => {
   try {
-    const { questionId, answerText, previousAttempt } = req.body;
+    const question = findAnsweredQuestion(req, res);
+    if (!question) return;
 
-    if (!answerText || !answerText.trim()) {
-      return res.status(400).json({ error: 'answerText is required' });
-    }
+    const { answerText, previousAttempt } = req.body;
+    const parsed = await askClaudeForJson(
+      SAMPLE_SYSTEM_PROMPT,
+      buildAnswerMessage(question, answerText, previousAttempt),
+      1000
+    );
 
-    const question = questions.find((q) => q.id === questionId);
-    if (!question) {
-      return res.status(404).json({ error: 'Question not found' });
-    }
-
-    let userMessage = `Part: ${question.part}\nQuestion: "${question.prompt}"\n\nStudent's answer (transcribed):\n"${answerText}"`;
-
-    if (previousAttempt) {
-      userMessage += `\n\nPrevious attempt at this same question:\n"${previousAttempt}"`;
-    } else {
-      userMessage += `\n\nPrevious attempts this session: none`;
-    }
-
-    const response = await anthropic.messages.create({
-      model: 'claude-sonnet-4-5', // update to whichever current model you want to use
-      max_tokens: 2000,
-      system: SYSTEM_PROMPT,
-      messages: [{ role: 'user', content: userMessage }],
-    });
-
-    // The model's reply text should be pure JSON, per our prompt instructions.
-    const rawText = response.content
-      .filter((block) => block.type === 'text')
-      .map((block) => block.text)
-      .join('');
-
-    let parsed;
-    try {
-      parsed = JSON.parse(rawText);
-    } catch (parseErr) {
-      // If the model ever wraps the JSON in markdown fences despite instructions,
-      // strip them and try again before giving up.
-      const cleaned = rawText.replace(/```json|```/g, '').trim();
-      parsed = JSON.parse(cleaned);
-    }
-
-    // Part 1 answers are too short to score meaningfully, so only Part 2/3
-    // get scores - enforced here too in case the model includes them anyway.
-    if (question.part === 1) {
-      delete parsed.scores;
-    } else if (parsed.scores) {
-      parsed.overall_band = overallBand(parsed.scores);
-    }
-
-    res.json(parsed);
+    res.json({ sample_answer: parsed.sample_answer });
   } catch (err) {
     console.error('Error in /api/evaluate:', err);
     res.status(500).json({ error: 'Something went wrong evaluating the answer.' });
+  }
+});
+
+// POST /api/score -> { scores, overall_band } (Part 2 and Part 3 only)
+// body: { questionId: string, answerText: string, previousAttempt?: string }
+app.post('/api/score', async (req, res) => {
+  try {
+    const question = findAnsweredQuestion(req, res);
+    if (!question) return;
+
+    if (question.part === 1) {
+      return res.status(400).json({ error: 'Part 1 answers are not scored' });
+    }
+
+    const { answerText, previousAttempt } = req.body;
+    const parsed = await askClaudeForJson(
+      SCORE_SYSTEM_PROMPT,
+      buildAnswerMessage(question, answerText, previousAttempt),
+      1000
+    );
+
+    res.json({ scores: parsed.scores, overall_band: overallBand(parsed.scores) });
+  } catch (err) {
+    console.error('Error in /api/score:', err);
+    res.status(500).json({ error: 'Something went wrong scoring the answer.' });
   }
 });
 

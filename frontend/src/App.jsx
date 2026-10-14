@@ -79,10 +79,14 @@ export default function App() {
   const [isRecording, setIsRecording] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isPunctuating, setIsPunctuating] = useState(false);
+  const [score, setScore] = useState(null); // { scores, overall_band } for Part 2/3
+  const [scoreStatus, setScoreStatus] = useState('idle'); // idle | loading | done | error
   const recognitionRef = useRef(null);
   const baseTextRef = useRef(''); // answer text already there before this recording started
   const audioRef = useRef(null); // currently playing sample-answer <audio> element, if any
   const wasRecordingRef = useRef(false); // detects the true -> false transition of isRecording
+  const submitIdRef = useRef(0); // bumped on every submit/reset so late score responses are ignored
+  const submittedBodyRef = useRef(null); // request body of the last submit, reused by the score button
 
   useEffect(() => {
     fetch('/api/topics')
@@ -117,6 +121,7 @@ export default function App() {
     setPreviousAttempt(null);
     setResult(null);
     setError(null);
+    resetScore();
   }
 
   function handleBackToTopics() {
@@ -124,6 +129,7 @@ export default function App() {
     stopSpeaking();
     setSelectedTopic(null);
     setCurrentQuestions([]);
+    resetScore();
   }
 
   // Text-to-speech for the sample answer, via the backend's /api/tts route
@@ -235,21 +241,59 @@ export default function App() {
     }
   }
 
+  // Scoring is slow, so it only runs when the student clicks "Chấm điểm"
+  // under the sample answer, reusing the answer they just submitted.
+  async function fetchScore() {
+    const submitId = submitIdRef.current;
+    const body = submittedBodyRef.current;
+    if (!body) return;
+    setScore(null);
+    setScoreStatus('loading');
+    try {
+      const res = await fetch('/api/score', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      });
+      if (!res.ok) {
+        throw new Error('Score request failed');
+      }
+      const data = await res.json();
+      if (submitIdRef.current !== submitId) return; // student already moved on
+      setScore(data);
+      setScoreStatus('done');
+    } catch (err) {
+      if (submitIdRef.current !== submitId) return;
+      setScoreStatus('error');
+    }
+  }
+
+  function resetScore() {
+    submitIdRef.current += 1;
+    submittedBodyRef.current = null;
+    setScore(null);
+    setScoreStatus('idle');
+  }
+
   async function handleSubmit() {
     if (!answerText.trim()) return;
     recognitionRef.current?.stop();
     setLoading(true);
     setError(null);
 
+    resetScore();
+    const body = JSON.stringify({
+      questionId: currentQuestion.id,
+      answerText,
+      previousAttempt,
+    });
+    submittedBodyRef.current = body;
+
     try {
       const res = await fetch('/api/evaluate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          questionId: currentQuestion.id,
-          answerText,
-          previousAttempt,
-        }),
+        body,
       });
 
       if (!res.ok) {
@@ -259,6 +303,7 @@ export default function App() {
       const data = await res.json();
       setResult(data);
     } catch (err) {
+      resetScore();
       setError('Something went wrong getting feedback. Please try again.');
     } finally {
       setLoading(false);
@@ -270,6 +315,7 @@ export default function App() {
     setPreviousAttempt(answerText);
     setAnswerText('');
     setResult(null);
+    resetScore();
   }
 
   function handleNextQuestion() {
@@ -282,6 +328,7 @@ export default function App() {
     setAnswerText('');
     setPreviousAttempt(null);
     setResult(null);
+    resetScore();
   }
 
   if (!selectedTopic) {
@@ -389,35 +436,6 @@ export default function App() {
 
       {result && (
         <section className="result-section">
-          {result.scores && (
-            <div className="score-card">
-              <h3>
-                Điểm ước tính
-                {result.overall_band != null && (
-                  <span className="overall-band">{result.overall_band.toFixed(1)}</span>
-                )}
-              </h3>
-              <ul className="score-list">
-                {SCORE_CRITERIA.map(({ key, label }) => {
-                  const score = result.scores[key];
-                  if (!score) return null;
-                  return (
-                    <li key={key}>
-                      <div className="score-row">
-                        <span className="score-label">{label}</span>
-                        <span className="score-band">{Number(score.band).toFixed(1)}</span>
-                      </div>
-                      <p className="score-explanation">{score.explanation}</p>
-                    </li>
-                  );
-                })}
-              </ul>
-              <p className="pronunciation-note">
-                Điểm chỉ mang tính tham khảo, dựa trên nội dung câu trả lời. Phát âm (Pronunciation) không được chấm vì chỉ có bản ghi chữ.
-              </p>
-            </div>
-          )}
-
           <div className="answer-comparison">
             <div className="answer-card">
               <h3>Bạn trả lời</h3>
@@ -436,6 +454,61 @@ export default function App() {
               </button>
             </div>
           </div>
+
+          {/* Part 1 answers aren't scored (see backend /api/score). */}
+          {currentQuestion.part !== 1 && scoreStatus === 'idle' && (
+            <div className="score-card score-prompt">
+              <button type="button" className="primary-button score-button" onClick={fetchScore}>
+                Chấm điểm
+              </button>
+              <p className="score-loading">Xem điểm ước tính theo từng tiêu chí IELTS (mất khoảng 10 giây).</p>
+            </div>
+          )}
+
+          {scoreStatus === 'loading' && (
+            <div className="score-card score-pending">
+              <h3>Điểm ước tính</h3>
+              <p className="score-loading">Đang chấm điểm...</p>
+            </div>
+          )}
+
+          {scoreStatus === 'error' && (
+            <div className="score-card score-prompt">
+              <button type="button" className="primary-button score-button" onClick={fetchScore}>
+                Chấm điểm lại
+              </button>
+              <p className="score-loading">Không chấm được điểm lần này, bạn thử lại nhé.</p>
+            </div>
+          )}
+
+          {scoreStatus === 'done' && score?.scores && (
+            <div className="score-card">
+              <h3>
+                Điểm ước tính
+                {score.overall_band != null && (
+                  <span className="overall-band">{score.overall_band.toFixed(1)}</span>
+                )}
+              </h3>
+              <ul className="score-list">
+                {SCORE_CRITERIA.map(({ key, label }) => {
+                  const criterion = score.scores[key];
+                  if (!criterion) return null;
+                  return (
+                    <li key={key}>
+                      <div className="score-row">
+                        <span className="score-label">{label}</span>
+                        <span className="score-band">{Number(criterion.band).toFixed(1)}</span>
+                      </div>
+                      <p className="score-explanation">{criterion.explanation}</p>
+                    </li>
+                  );
+                })}
+              </ul>
+              <p className="pronunciation-note">
+                Điểm chỉ mang tính tham khảo, dựa trên nội dung câu trả lời. Phát âm (Pronunciation) không được chấm vì chỉ có bản ghi chữ.
+              </p>
+            </div>
+          )}
 
           <div className="button-row">
             <button className="secondary-button" onClick={handleTryAgain}>
