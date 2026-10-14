@@ -99,27 +99,18 @@ Respond ONLY with valid JSON, no markdown fences, no preamble, in exactly this s
 If the student's answer is extremely short, off-topic, or empty, still return valid JSON: still provide a sample_answer showing what a fuller answer could look like for that question.`;
 
 // Only used for Part 2 and Part 3 - Part 1 answers are too short to score
-// meaningfully.
-const SCORE_SYSTEM_PROMPT = `You are an IELTS Speaking examiner. After reading a student's answer to an IELTS speaking question, give a rough band score (0-9, in steps of 0.5) for each of these official IELTS Speaking criteria, based on the student's answer exactly as written:
-  - Fluency and Coherence: length and flow of the answer, logical organisation, use of linking words, how fully it develops the answer for that part
-  - Lexical Resource: range, precision and naturalness of vocabulary, collocations, idiomatic language
-  - Grammatical Range and Accuracy: variety of sentence structures and how error-free they are
-Pronunciation cannot be judged from a transcript, so do not score it.
-For each criterion, write a brief explanation (1-2 sentences) IN VIETNAMESE that names a specific strength or weakness from the student's answer, quoting the student's English words or phrases where helpful (keep the quotes in English).
-Be realistic and calibrated to real IELTS examiner standards - do not inflate scores. A very short or underdeveloped answer should score low on Fluency and Coherence.
+// meaningfully. Kept deliberately terse (short keys, one-sentence notes) to
+// minimise tokens; /api/score expands the reply to the full shape.
+const SCORE_SYSTEM_PROMPT = `IELTS Speaking examiner. Score the student's answer exactly as written, 0-9 in 0.5 steps, strict and realistic (short or underdeveloped answers score low on fc):
+fc = Fluency and Coherence, lr = Lexical Resource, gra = Grammatical Range and Accuracy. Do not score pronunciation.
+Each note MUST be in Vietnamese: ONE short sentence (max 20 words) naming the main issue, quoting the student's English words.
+Reply with raw JSON only, no code fence: {"fc":[band,"nhận xét tiếng Việt"],"lr":[band,"nhận xét tiếng Việt"],"gra":[band,"nhận xét tiếng Việt"]}`;
 
-OUTPUT FORMAT:
-Respond ONLY with valid JSON, no markdown fences, no preamble, in exactly this shape:
-
-{
-  "scores": {
-    "fluency_coherence": { "band": <number>, "explanation": "<brief explanation>" },
-    "lexical_resource": { "band": <number>, "explanation": "<brief explanation>" },
-    "grammatical_range_accuracy": { "band": <number>, "explanation": "<brief explanation>" }
-  }
-}
-
-If the student's answer is extremely short, off-topic, or empty, still return valid JSON with appropriately low scores.`;
+const SCORE_KEYS = {
+  fc: 'fluency_coherence',
+  lr: 'lexical_resource',
+  gra: 'grammatical_range_accuracy',
+};
 
 // IELTS averages the criteria and rounds to the nearest half band
 // (.25 rounds up to .5, .75 rounds up to the next whole band).
@@ -204,13 +195,15 @@ function buildAnswerMessage(question, answerText, previousAttempt) {
 }
 
 // Sends the prompt to Claude and parses its reply, which should be pure
-// JSON per the prompt instructions.
-async function askClaudeForJson(system, userMessage, maxTokens) {
+// JSON per the prompt instructions. `options` can override the model or add
+// request params (e.g. thinking).
+async function askClaudeForJson(system, userMessage, maxTokens, options = {}) {
   const response = await anthropic.messages.create({
     model: 'claude-sonnet-4-5', // update to whichever current model you want to use
     max_tokens: maxTokens,
     system,
     messages: [{ role: 'user', content: userMessage }],
+    ...options,
   });
 
   const rawText = response.content
@@ -278,14 +271,22 @@ app.post('/api/score', async (req, res) => {
       return res.status(400).json({ error: 'Part 1 answers are not scored' });
     }
 
-    const { answerText, previousAttempt } = req.body;
     const parsed = await askClaudeForJson(
       SCORE_SYSTEM_PROMPT,
-      buildAnswerMessage(question, answerText, previousAttempt),
-      1000
+      `Part ${question.part}\nQ: ${question.prompt}\nA: ${req.body.answerText}`,
+      400,
+      // Scoring is a short, structured task, so a small model with thinking
+      // off is ~20x cheaper and ~3x faster than the sample-answer model.
+      { model: 'claude-haiku-5-5', thinking: { type: 'disabled' } }
     );
 
-    res.json({ scores: parsed.scores, overall_band: overallBand(parsed.scores) });
+    const scores = {};
+    for (const [shortKey, key] of Object.entries(SCORE_KEYS)) {
+      const [band, explanation] = parsed[shortKey] || [];
+      if (band != null) scores[key] = { band, explanation };
+    }
+
+    res.json({ scores, overall_band: overallBand(scores) });
   } catch (err) {
     console.error('Error in /api/score:', err);
     res.status(500).json({ error: 'Something went wrong scoring the answer.' });
