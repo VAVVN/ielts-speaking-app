@@ -154,7 +154,7 @@ app.post('/api/punctuate', async (req, res) => {
     const userMessage = `Question: "${question ? question.prompt : '(unknown)'}"\n\nRaw transcript:\n"${text}"`;
 
     const response = await anthropic.messages.create({
-      model: 'claude-sonnet-4-5',
+      model: 'claude-sonnet-5-5',
       max_tokens: 1000,
       system: PUNCTUATE_SYSTEM_PROMPT,
       messages: [{ role: 'user', content: userMessage }],
@@ -199,7 +199,7 @@ function buildAnswerMessage(question, answerText, previousAttempt) {
 // request params (e.g. thinking).
 async function askClaudeForJson(system, userMessage, maxTokens, options = {}) {
   const response = await anthropic.messages.create({
-    model: 'claude-sonnet-4-5', // update to whichever current model you want to use
+    model: 'claude-sonnet-5-5', // update to whichever current model you want to use
     max_tokens: maxTokens,
     system,
     messages: [{ role: 'user', content: userMessage }],
